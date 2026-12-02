@@ -527,12 +527,12 @@ if "tender_result" in st.session_state:
     total_docs_count = len(docs.bidding) + len(docs.opening) + len(docs.acceptance)
 
 tab_labels = [
-        "📋 基本資訊與注意事項",
-        f"📄 應附文件與份數 ({total_docs_count})",
-        f"⏱️ 交貨與期程時間表 ({len(result.delivery_schedule)})",
-        f"💻 軟體 ({len(req.software)})",
-        f"🖥️ 硬體 ({len(req.hardware)})",
-        f"🔌 周邊 ({len(req.peripherals)})",
-        f"🏗️ 工程 ({len(req.engineering)})",
-        f"📦 其他 ({len(req.others)})",
+    "📋 基本資訊與注意事項",
+    f"📄 應附文件與份數 ({total_docs_count})",
+    f"⏱️ 交貨與期程時間表 ({len(result.delivery_schedule)})",
+    f"💻 軟體 ({len(req.software)})",
+    f"🖥️ 硬體 ({len(req.hardware)})",
+    f"🔌 周邊 ({len(req.peripherals)})",
+    f"🏗️ 工程 ({len(req.engineering)})",
+    f"📦 其他 ({len(req.others)})",
     ]
