@@ -526,7 +526,7 @@ if "tender_result" in st.session_state:
     docs = result.required_documents
     total_docs_count = len(docs.bidding) + len(docs.opening) + len(docs.acceptance)
 
-        tab_labels = [
+tab_labels = [
         "📋 基本資訊與注意事項",
         f"📄 應附文件與份數 ({total_docs_count})",
         f"⏱️ 交貨與期程時間表 ({len(result.delivery_schedule)})",
