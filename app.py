@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 import streamlit as st
 
 # ==========================================
-# 0. 讀取雲端 Secrets / 環境變數與模型備援清單
+# 0. 讀取 Secrets / 環境變數與模型備援清單
 # ==========================================
 FALLBACK_MODELS = [
     "gemini-3.5-flash-lite",
@@ -27,10 +27,10 @@ FALLBACK_MODELS = [
 def get_secret(key: str, default: str = "") -> str:
     val = os.getenv(key)
     if val:
-        return val
+        return str(val).strip()
     try:
         if key in st.secrets:
-            return str(st.secrets[key])
+            return str(st.secrets[key]).strip()
     except Exception:
         pass
     return default
@@ -100,25 +100,26 @@ class TenderSummary(BaseModel):
 
 
 # ==========================================
-# 2. 密碼登入驗證（供特定人員使用）
+# 2. 前置密碼驗證
 # ==========================================
-def check_password() -> bool:
+def require_password() -> bool:
     app_password = get_secret("APP_PASSWORD")
     if not app_password:
         return True
     if st.session_state.get("authenticated"):
         return True
 
-    st.markdown("### 🔐 聿得公開招標助手 — 內部存取驗證")
-    with st.form("login_form"):
-        pwd = st.text_input("請輸入存取密碼", type="password")
-        submitted = st.form_submit_button("登入系統", type="primary", use_container_width=True)
-        if submitted:
-            if pwd == app_password:
+    st.markdown("### 🔐 聿得公開招標助手")
+    st.caption("此系統僅供授權人員使用，請輸入密碼後進入。")
+    with st.form("password_gate"):
+        entered = st.text_input("存取密碼", type="password")
+        ok = st.form_submit_button("解鎖進入", type="primary", use_container_width=True)
+        if ok:
+            if entered == app_password:
                 st.session_state["authenticated"] = True
                 st.rerun()
             else:
-                st.error("密碼錯誤，請重新確認後再試。")
+                st.error("密碼不正確，請再試一次。")
     return False
 
 
@@ -430,12 +431,14 @@ def render_document_section(stage_title: str, docs: list[DocumentItem]):
 
 
 # ==========================================
-# 7. Streamlit 介面與分頁展示（響應式版面）
+# 7. Streamlit 介面與分頁展示
 # ==========================================
 st.set_page_config(page_title="聿得公開招標助手", page_icon="📋", layout="wide")
 
-if not check_password():
+if not require_password():
     st.stop()
+
+shared_api_key = get_secret("GEMINI_API_KEY")
 
 title_col, logout_col = st.columns([6, 1])
 with title_col:
@@ -447,14 +450,13 @@ with logout_col:
             st.session_state["authenticated"] = False
             st.rerun()
 
-default_key = get_secret("GEMINI_API_KEY")
-
 with st.sidebar:
     st.markdown("### ⚙️ 系統設定")
-    if default_key:
-        st.success("已載入系統預設 API Key")
-        api_key = st.text_input("覆寫 Gemini API Key（選填）", value="", type="password") or default_key
+    if shared_api_key:
+        st.success("已自動載入系統 API Key（免手動輸入）")
+        api_key = shared_api_key
     else:
+        st.warning("尚未在 Secrets 設定 `GEMINI_API_KEY`，可暫時手動輸入：")
         api_key = st.text_input("Gemini API Key", value="", type="password")
 
     fallback_web_text = st.text_area("備用：若網址被擋，可手動貼上網頁文字", height=160)
@@ -468,7 +470,7 @@ uploaded_files = st.file_uploader(
 
 if st.button("開始分析", type="primary"):
     if not api_key:
-        st.error("找不到 Gemini API Key，請在 Streamlit Cloud 的 Secrets 設定 `GEMINI_API_KEY`，或在左側輸入。")
+        st.error("找不到 Gemini API Key，請先在 Streamlit Community Cloud 的 Secrets 設定 `GEMINI_API_KEY`。[span_0](start_span)[span_0](end_span)")
         st.stop()
 
     parts = []
@@ -532,75 +534,4 @@ if "tender_result" in st.session_state:
         f"🖥️ 硬體 ({len(req.hardware)})",
         f"🔌 周邊 ({len(req.peripherals)})",
         f"🏗️ 工程 ({len(req.engineering)})",
-        f"📦 其他 ({len(req.others)})",
-    ]
-    tabs = st.tabs(tab_labels)
-
-    # 分頁 0：基本資訊與注意事項（條列）
-    with tabs[0]:
-        c1, c2 = st.columns(2)
-        with c1:
-            st.info(f"**招標單位**\n\n{result.agency}")
-            st.info(f"**聯絡人**\n\n{result.contact_person}")
-        with c2:
-            st.success(f"**預算金額**\n\n{result.budget}")
-            st.warning(f"**開投決標時間**\n\n{result.schedule}")
-
-        st.markdown("#### ⚠️ 重要注意事項（條列）")
-        if result.precautions:
-            for note in result.precautions:
-                st.markdown(f"- {note}")
-        else:
-            st.caption("未列出特別注意事項")
-
-    # 分頁 1：應附文件與份數（投標／開標／驗收）
-    with tabs[1]:
-        render_document_section("📮 1. 投標所需文件", docs.bidding)
-        st.divider()
-        render_document_section("🏛️ 2. 開標所需文件", docs.opening)
-        st.divider()
-        render_document_section("✅ 3. 驗收所需文件", docs.acceptance)
-
-    # 分頁 2：交貨與期程時間表
-    with tabs[2]:
-        st.markdown("#### ⏱️ 分批交貨與履約時間表")
-        if result.delivery_schedule:
-            sched_df = pd.DataFrame(
-                [
-                    {
-                        "項次": i + 1,
-                        "批次／階段": m.stage_name,
-                        "時間要求": m.timeframe,
-                        "交付項目與內容": "；".join(m.deliverables) if m.deliverables else "未載明",
-                        "交貨／履約條件": m.conditions or "—",
-                    }
-                    for i, m in enumerate(result.delivery_schedule)
-                ]
-            )
-            st.dataframe(sched_df, use_container_width=True, hide_index=True)
-
-            st.markdown("#### 📌 各批次／階段細節條列")
-            for idx, m in enumerate(result.delivery_schedule, start=1):
-                with st.container(border=True):
-                    st.markdown(f"**{idx}. {m.stage_name}｜時間要求：{m.timeframe}**")
-                    if m.conditions:
-                        st.markdown(f"- **交貨／履約條件**：{m.conditions}")
-                    if m.deliverables:
-                        st.markdown("- **交付內容**：")
-                        for d in m.deliverables:
-                            st.markdown(f"  - {d}")
-        else:
-            st.caption("此標案目前未載明分批交貨或特定階段時間要求。")
-
-    # 分頁 3~7：各需求分類細節條列顯示
-    category_data = [
-        (tabs[3], req.software),
-        (tabs[4], req.hardware),
-        (tabs[5], req.peripherals),
-        (tabs[6], req.engineering),
-        (tabs[7], req.others),
-    ]
-
-    for tab, items in category_data:
-        with tab:
-            render_requirement_list(items)
+        f"📦 其
