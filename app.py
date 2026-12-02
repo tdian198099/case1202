@@ -537,4 +537,63 @@ if "tender_result" in st.session_state:
         c1, c2 = st.columns(2)
         with c1:
             st.info(f"**招標單位**\n\n{result.agency}")
-            s
+            st.info(f"**聯絡人**\n\n{result.contact_person}")
+        with c2:
+            st.success(f"**預算金額**\n\n{result.budget}")
+            st.warning(f"**開投決標時間**\n\n{result.schedule}")
+
+        st.markdown("#### ⚠️ 重要注意事項（條列）")
+        if result.precautions:
+            for note in result.precautions:
+                st.markdown(f"- {note}")
+        else:
+            st.caption("未列出特別注意事項")
+
+    with tabs[1]:
+        render_document_section("📮 1. 投標所需文件", docs.bidding)
+        st.divider()
+        render_document_section("🏛️ 2. 開標所需文件", docs.opening)
+        st.divider()
+        render_document_section("✅ 3. 驗收所需文件", docs.acceptance)
+
+    with tabs[2]:
+        st.markdown("#### ⏱️ 分批交貨與履約時間表")
+        if result.delivery_schedule:
+            sched_df = pd.DataFrame(
+                [
+                    {
+                        "項次": i + 1,
+                        "批次／階段": m.stage_name,
+                        "時間要求": m.timeframe,
+                        "交付項目與內容": "；".join(m.deliverables) if m.deliverables else "未載明",
+                        "交貨／履約條件": m.conditions or "—",
+                    }
+                    for i, m in enumerate(result.delivery_schedule)
+                ]
+            )
+            st.dataframe(sched_df, use_container_width=True, hide_index=True)
+
+            st.markdown("#### 📌 各批次／階段細節條列")
+            for idx, m in enumerate(result.delivery_schedule, start=1):
+                with st.container(border=True):
+                    st.markdown(f"**{idx}. {m.stage_name}｜時間要求：{m.timeframe}**")
+                    if m.conditions:
+                        st.markdown(f"- **交貨／履約條件**：{m.conditions}")
+                    if m.deliverables:
+                        st.markdown("- **交付內容**：")
+                        for d in m.deliverables:
+                            st.markdown(f"  - {d}")
+        else:
+            st.caption("此標案目前未載明分批交貨或特定階段時間要求。")
+
+    category_data = [
+        (tabs[3], req.software),
+        (tabs[4], req.hardware),
+        (tabs[5], req.peripherals),
+        (tabs[6], req.engineering),
+        (tabs[7], req.others),
+    ]
+
+    for tab, items in category_data:
+        with tab:
+            render_requirement_list(items)
