@@ -260,6 +260,293 @@ def build_excel_report(result: TenderSummary) -> BytesIO:
                         cell.font = body_font
                     cell.alignment = Alignment(vertical="top", wrap_text=True)
 
+    ws_overview = wb.active
+    ws_overview.title = "標案總覽與注意事項"
+
+    ws_overview.append(["欄位", "內容"])
+    for cell in ws_overview[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+
+    basic_rows = [
+        ("標案名稱／案號", result.tender_title),
+        ("招標單位", result.agency),
+        ("聯絡人資訊", result.contact_person),
+        ("開投決標時間", result.schedule),
+        ("預算金額", result.budget),
+    ]
+    for label, val in basic_rows:
+        ws_overview.append([label, val])
+        ws_overview.cell(row=ws_overview.max_row, column=1).font = sub_font
+        ws_overview.cell(row=ws_overview.max_row, column=1).fill = sub_fill
+
+    ws_overview.append([])
+    ws_overview.append(["項次", "重要注意事項（條列）"])
+    note_header_row = ws_overview.max_row
+    for cell in ws_overview[note_header_row]:
+        cell.fill = header_fill
+        cell.font = header_font
+
+    if result.precautions:
+        for idx, note in enumerate(result.precautions, start=1):
+            ws_overview.append([idx, f"• {note}"])
+    else:
+        ws_overview.append([1, "• 未載明特別注意事項"])
+
+    style_sheet(ws_overview, {1: 22, 2: 90})
+
+    ws_docs = wb.create_sheet(title="應附文件清單")
+    ws_docs.append(["階段分類", "項次", "文件名稱", "份數／形式要求", "準備說明與注意事項", "資料出處"])
+    for cell in ws_docs[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+
+    doc_stages = [
+        ("投標所需文件", result.required_documents.bidding),
+        ("開標所需文件", result.required_documents.opening),
+        ("驗收所需文件", result.required_documents.acceptance),
+    ]
+    for stage_label, doc_list in doc_stages:
+        for idx, doc_item in enumerate(doc_list, start=1):
+            ws_docs.append(
+                [stage_label, idx, doc_item.doc_name, doc_item.copies, doc_item.notes or "—", doc_item.source_hint]
+            )
+
+    if ws_docs.max_row == 1:
+        ws_docs.append(["無", "-", "未擷取到明確應附文件清單", "", "", ""])
+
+    style_sheet(ws_docs, {1: 18, 2: 8, 3: 34, 4: 24, 5: 50, 6: 22})
+
+    ws_sched = wb.create_sheet(title="交貨與期程時間表")
+    ws_sched.append(["項次", "批次／階段", "時間要求", "交付項目與內容（條列）", "交貨／履約條件"])
+    for cell in ws_sched[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+
+    if result.delivery_schedule:
+        for idx, m in enumerate(result.delivery_schedule, start=1):
+            deliverables_bullet = "\n".join(f"• {d}" for d in m.deliverables) if m.deliverables else "• 未載明交付項目"
+            ws_sched.append([idx, m.stage_name, m.timeframe, deliverables_bullet, m.conditions or "—"])
+    else:
+        ws_sched.append(["-", "未載明分批交貨或時間要求", "未載明", "• 無相關期程資料", "—"])
+
+    style_sheet(ws_sched, {1: 8, 2: 24, 3: 24, 4: 55, 5: 32})
+
+    ws_all = wb.create_sheet(title="需求總表")
+    ws_all.append(["需求類別", "項次", "項目名稱", "規格／數量摘要", "細節說明（條列）", "備註", "資料出處"])
+    for cell in ws_all[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+
+    categories = [
+        ("軟體", result.requirements.software),
+        ("硬體", result.requirements.hardware),
+        ("周邊", result.requirements.peripherals),
+        ("工程", result.requirements.engineering),
+        ("其他", result.requirements.others),
+    ]
+
+    for cat_name, items in categories:
+        for idx, item in enumerate(items, start=1):
+            details_bullet = "\n".join(f"• {d}" for d in item.details) if item.details else "• 無額外細項"
+            ws_all.append(
+                [cat_name, idx, item.item_name, item.spec_summary, details_bullet, item.remarks or "—", item.source_hint]
+            )
+
+    if ws_all.max_row == 1:
+        ws_all.append(["無", "-", "未擷取到明確需求項目", "", "", "", ""])
+
+    style_sheet(ws_all, {1: 12, 2: 8, 3: 28, 4: 34, 5: 55, 6: 26, 7: 20})
+
+    for cat_name, items in categories:
+        ws_cat = wb.create_sheet(title=f"{cat_name}需求")
+        ws_cat.append(["項次", "項目名稱", "規格／數量摘要", "細節說明（條列）", "備註", "資料出處"])
+        for cell in ws_cat[1]:
+            cell.fill = header_fill
+            cell.font = header_font
+
+        if items:
+            for idx, item in enumerate(items, start=1):
+                details_bullet = "\n".join(f"• {d}" for d in item.details) if item.details else "• 無額外細項"
+                ws_cat.append(
+                    [idx, item.item_name, item.spec_summary, details_bullet, item.remarks or "—", item.source_hint]
+                )
+        else:
+            ws_cat.append(["-", "無相關需求項目", "", "", "", ""])
+
+        style_sheet(ws_cat, {1: 8, 2: 28, 3: 34, 4: 58, 5: 26, 6: 20})
+
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output
+
+
+# ==========================================
+# 6. 畫面渲染輔助函式（條列式細節）
+# ==========================================
+def render_requirement_list(items: list[RequirementItem]):
+    if not items:
+        st.caption("此分類目前無相關需求項目。")
+        return
+
+    for idx, item in enumerate(items, start=1):
+        with st.container(border=True):
+            st.markdown(f"### {idx}. {item.item_name}")
+            st.markdown(f"- **規格／數量摘要**：{item.spec_summary}")
+            if item.source_hint:
+                st.markdown(f"- **資料出處**：{item.source_hint}")
+            if item.remarks:
+                st.markdown(f"- **備註／驗收補充**：{item.remarks}")
+            if item.details:
+                st.markdown("- **細節條列**：")
+                for d in item.details:
+                    st.markdown(f"  - {d}")
+
+
+def render_document_section(stage_title: str, docs: list[DocumentItem]):
+    st.markdown(f"#### {stage_title}（{len(docs)} 項）")
+    if not docs:
+        st.caption("此階段未載明特定應附文件。")
+        return
+
+    doc_df = pd.DataFrame(
+        [
+            {
+                "項次": i + 1,
+                "文件名稱": d.doc_name,
+                "份數／形式要求": d.copies,
+                "準備說明與注意事項": d.notes or "—",
+                "資料出處": d.source_hint or "—",
+            }
+            for i, d in enumerate(docs)
+        ]
+    )
+    st.dataframe(doc_df, use_container_width=True, hide_index=True)
+
+
+# ==========================================
+# 7. Streamlit 介面與分頁展示
+# ==========================================
+st.set_page_config(page_title="聿得公開招標助手", page_icon="📋", layout="wide")
+
+if not require_password():
+    st.stop()
+
+shared_api_key = get_secret("GEMINI_API_KEY")
+
+title_col, logout_col = st.columns([6, 1])
+with title_col:
+    st.title("聿得公開招標助手")
+with logout_col:
+    if get_secret("APP_PASSWORD"):
+        st.write("")
+        if st.button("登出", use_container_width=True):
+            st.session_state["authenticated"] = False
+            st.rerun()
+
+with st.sidebar:
+    st.markdown("### ⚙️ 系統設定")
+    if shared_api_key:
+        st.success("已自動載入系統 API Key（免手動輸入）")
+        api_key = shared_api_key
+    else:
+        st.warning("尚未在 Secrets 設定 `GEMINI_API_KEY`，可暫時手動輸入：")
+        api_key = st.text_input("Gemini API Key", value="", type="password")
+
+    fallback_web_text = st.text_area("備用：若網址被擋，可手動貼上網頁文字", height=160)
+
+tender_url = st.text_input("貼上公開招標網址")
+uploaded_files = st.file_uploader(
+    "匯入標案文件（可多選：PDF, DOCX, XLSX, TXT, CSV）",
+    type=["pdf", "docx", "xlsx", "txt", "csv"],
+    accept_multiple_files=True,
+)
+
+if st.button("開始分析", type="primary"):
+    if not api_key:
+        st.error("找不到 Gemini API Key，請先在 Streamlit Community Cloud 的 Secrets 設定 `GEMINI_API_KEY`。")
+        st.stop()
+
+    parts = []
+    if tender_url.strip():
+        with st.spinner("正在擷取招標網頁..."):
+            web_text = fetch_url_text(tender_url)
+            parts.append(f"=== 招標網址：{tender_url} ===\n{web_text}")
+
+    if fallback_web_text.strip():
+        parts.append(f"=== 手動貼上網頁內容 ===\n{fallback_web_text.strip()}")
+
+    for f in uploaded_files or []:
+        with st.spinner(f"正在解析文件：{f.name}..."):
+            file_text = extract_file_text(f)
+            parts.append(f"=== 標案文件：{f.name} ===\n{file_text}")
+
+    if not parts:
+        st.warning("請至少輸入招標網址或上傳一份標案文件。")
+        st.stop()
+
+    with st.spinner("AI 正在判讀標案資訊、應附文件、交貨時間表與分類需求..."):
+        try:
+            summary_obj, used_model = analyze_tender(api_key, "\n\n".join(parts))
+            st.session_state["tender_result"] = summary_obj
+            st.session_state["used_model"] = used_model
+        except Exception as err:
+            st.error(f"分析失敗：{err}")
+            st.stop()
+
+if "tender_result" in st.session_state:
+    result: TenderSummary = st.session_state["tender_result"]
+    used_model = st.session_state.get("used_model", "")
+
+    st.divider()
+    header_col, btn_col = st.columns([4, 1])
+    with header_col:
+        st.subheader(f"標案名稱：{result.tender_title}")
+        if used_model:
+            st.caption(f"本次分析使用模型：`{used_model}`")
+    with btn_col:
+        excel_bytes = build_excel_report(result)
+        excel_filename = sanitize_filename(result.tender_title)
+        st.download_button(
+            label="📥 匯出 Excel 報表",
+            data=excel_bytes,
+            file_name=excel_filename,
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            type="primary",
+            use_container_width=True,
+        )
+
+    req = result.requirements
+    docs = result.required_documents
+    total_docs_count = len(docs.bidding) + len(docs.opening) + len(docs.acceptance)
+
+    tab_labels = [
+        "📋 基本資訊與注意事項",
+        f"📄 應附文件與份數 ({total_docs_count})",
+        f"⏱️ 交貨與期程時間表 ({len(result.delivery_schedule)})",
+        f"💻 軟體 ({len(req.software)})",
+        f"🖥️ 硬體 ({len(req.hardware)})",
+        f"🔌 周邊 ({len(req.peripherals)})",
+        f"🏗️ 工程 ({len(req.engineering)})",
+        f"📦 其他 ({len(req.others)})",
+    ]
+    tabs = st.tabs(tab_labels)
+
+    with tabs[0]:
+        c1, c2 = st.columns(2)
+        with c1:
+            st.info(f"**招標單位**\n\n{result.agency}")
+            sh in col_widths.items():
+            ws.column_dimensions[get_column_letter(col_idx)].width = width
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.value is not None:
+                    cell.border = cell_border
+                    if not cell.font or cell.font.name != "微軟正黑體":
+                        cell.font = body_font
+                    cell.alignment = Alignment(vertical="top", wrap_text=True)
+
     # --- 工作表 1：標案總覽與注意事項 ---
     ws_overview = wb.active
     ws_overview.title = "標案總覽與注意事項"
